@@ -9,10 +9,17 @@ with zipfile.ZipFile('t.epub','w') as z:
     z.writestr('O/t.ncx','<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint><navLabel><text>The bank</text></navLabel><content src="a.xhtml"/></navPoint><navPoint><navLabel><text>Evening</text></navLabel><content src="b.xhtml#s"/></navPoint></navMap></ncx>')
 H=functools.partial(http.server.SimpleHTTPRequestHandler,directory='..'); H.log_message=lambda *a:None
 s=http.server.ThreadingHTTPServer(('127.0.0.1',8765),H); threading.Thread(target=s.serve_forever,daemon=True).start()
+def settle(pg):  # the first visit reloads once, when sw.js takes over
+    for i in range(100):
+        try:
+            if pg.evaluate('crossOriginIsolated&&document.readyState==="complete"'): return
+        except Exception: pass
+        pg.wait_for_timeout(50)
+    raise AssertionError('not isolated')
 with sync_playwright() as p:
     b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM')); pg=b.new_page(viewport={'width':390,'height':844},device_scale_factor=2); errs=[]
     pg.on('pageerror',lambda e:errs.append(str(e))); pg.on('console',lambda m:errs.append(m.text) if m.type=='error' else None)
-    pg.goto('http://127.0.0.1:8765/'); pg.screenshot(path='s0.png')
+    pg.goto('http://127.0.0.1:8765/'); settle(pg); pg.screenshot(path='s0.png')
     pg.set_input_files('#file','t.epub'); pg.wait_for_selector('.book'); pg.screenshot(path='s1.png')
     pg.click('.open'); pg.wait_for_selector('#content p'); w=lambda:pg.inner_text('#where'); print(w())
     pg.screenshot(path='s2.png')
@@ -35,7 +42,7 @@ with sync_playwright() as p:
       Object.defineProperty(window,'speechSynthesis',{value:s});window.SpeechSynthesisUtterance=U;
       window.finish=()=>{const u=s.cur;s.cur=null;s.speaking=false;u.onend()};
     ''')
-    pg.goto('http://127.0.0.1:8765/'); pg.set_input_files('#file','t.epub'); pg.click('.open'); pg.wait_for_selector('#content p')
+    pg.goto('http://127.0.0.1:8765/'); settle(pg); pg.set_input_files('#file','t.epub'); pg.click('.open'); pg.wait_for_selector('#content p')
     last=lambda:pg.evaluate("said.at(-1).text"); count=lambda:pg.evaluate("said.length"); shown=lambda:pg.evaluate("[...CSS.highlights.get('speaking')][0].toString()")
     def until(t):  # the CSP blocks wait_for_function
         for i in range(100):
@@ -43,7 +50,7 @@ with sync_playwright() as p:
             pg.wait_for_timeout(20)
         raise AssertionError((t,last()))
     pg.click('#listen'); assert last()=='Chapter 1' and shown()=='Chapter 1',last()
-    assert pg.locator('#voice option').all_inner_texts()==['Samantha, female','Daniel, male','Karen, female'],pg.locator('#voice option').all_inner_texts()
+    assert pg.locator('#voice option').all_inner_texts()==['Samantha, female','Daniel, male','Karen, female','Better voices…'],pg.locator('#voice option').all_inner_texts()
     pg.evaluate('finish()'); assert last()=='Paragraph 0.',last()
     pg.evaluate('finish()'); assert last().startswith('The river'); pg.screenshot(path='s4.png')
     pg.click('#fwd1'); assert last()=='Paragraph 1.'; pg.click('#back1'); assert last().startswith('The river')

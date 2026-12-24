@@ -10,4 +10,10 @@ Books are stored only on the device you add them on. Do not commit books to this
 4. Open it from the home screen and add your books there.
 
 The site is public on a free GitHub account, but your books are not on it.
-Includes JSZip (MIT licence).
+## Better voices
+Aa > Better voices makes Heart or Michael audio for a book on the device itself. Text is never uploaded;
+the voice model (about 90 MB) is downloaded once from Hugging Face. A laptop is best for a whole book:
+make the audio, tap Save audio file, copy the file to the phone, and add it to the same book there.
+
+Includes JSZip (MIT), ONNX Runtime Web (MIT), Kokoro voices and text rules from kokoro-js (Apache 2.0),
+lamejs (LGPL 3.0) and phonemizer.js (Apache 2.0), which contains eSpeak NG (GPL 3.0).

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Reader">
 <meta name="theme-color" content="#f7f8f6">
@@ -75,6 +75,13 @@ span.cover{display:flex;align-items:center;justify-content:center;text-align:cen
 [data-theme=black] ::highlight(speaking){background-color:rgba(208,180,124,.26)}
 dialog{color:var(--ink);border-radius:22px;padding:20px;width:min(92vw,380px);max-height:76vh;margin:auto}
 dialog::backdrop{background:rgba(0,0,0,.22)}
+.soft{color:var(--soft);font-size:14px}
+.field{height:44px;border:1px solid var(--edge);border-radius:12px;padding:0 10px;max-width:62%}
+.field option{color:#1d2423;background:#fff}
+#voicebox progress{width:100%;height:8px;accent-color:var(--tint);margin-top:16px}
+#voicebox .wide{width:100%;margin-top:12px;border:1px solid var(--edge)}
+#make{color:var(--bg);background:var(--tint);font-weight:600}
+#voicebox .wide:disabled{opacity:.45}
 dialog h2{font:600 19px var(--serif);margin-bottom:14px}
 .themes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .themes button{border-radius:14px;min-height:58px;font:17px var(--serif);border:1px solid var(--edge)}
@@ -123,7 +130,22 @@ dialog h2{font:600 19px var(--serif);margin-bottom:14px}
   <h2>Theme</h2><div class="themes"></div>
   <div class="row"><span>Text size</span><span><button class="pill" id="smaller" aria-label="Smaller text">A−</button> <button class="pill" id="bigger" aria-label="Larger text">A+</button></span></div>
   <div class="row"><span>Line spacing</span><button class="pill" id="spacing"></button></div>
+  <div class="row"><span>Reading voices</span><button class="pill" id="voicesetup">Better voices</button></div>
   <form method="dialog"><button class="pill close">Done</button></form>
+</dialog>
+<dialog id="voicebox" class="glass">
+  <h2>Better voices</h2>
+  <p class="soft">Heart and Michael sound more natural, but their audio has to be made before you listen. A laptop is best for a whole book. Make it there, save the file, then add it to the same book on your phone.</p>
+  <div class="row"><label for="makevoice">Voice</label><select id="makevoice" class="field"></select></div>
+  <div class="row"><label for="makewhat">Make audio for</label><select id="makewhat" class="field"><option value="one">This section</option><option value="rest">From here to the end</option><option value="all">Whole book</option></select></div>
+  <progress id="makebar" max="1" value="0" hidden></progress>
+  <p id="makenote" class="soft" role="status" style="margin-top:12px"></p>
+  <button class="pill wide" id="make">Make audio</button>
+  <button class="pill wide" id="savefile">Save audio file</button>
+  <button class="pill wide" id="addfile">Add audio file</button>
+  <input id="audiofile" type="file" hidden>
+  <button class="pill wide" id="dropaudio">Delete this voice's audio</button>
+  <form method="dialog"><button class="pill close">Close</button></form>
 </dialog>
 <dialog id="tocbox" class="glass"><h2>Contents</h2><ul id="toc"></ul><form method="dialog"><button class="pill close">Close</button></form></dialog>
 <div id="note" class="glass" role="status" hidden></div>
@@ -149,7 +171,7 @@ let noteT;const note=m=>{const n=$('#note');n.textContent=m;n.hidden=false;clear
 /* storage */
 let db;
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
-const openDb=()=>{const r=indexedDB.open('reader',1);r.onupgradeneeded=()=>{r.result.createObjectStore('books',{keyPath:'id'});r.result.createObjectStore('files')};return req(r)};
+const openDb=()=>{const r=indexedDB.open('reader',2);r.onupgradeneeded=e=>{const d=r.result;if(e.oldVersion<1){d.createObjectStore('books',{keyPath:'id'});d.createObjectStore('files')}d.createObjectStore('audio',{keyPath:'key'})};r.onblocked=()=>note('Close Reader in your other tabs, then reload.');return req(r)};
 const store=(n,m='readonly')=>db.transaction(n,m).objectStore(n);
 
 /* preferences */
@@ -218,25 +240,26 @@ async function imageUrl(path){
   if(!f||!type)return null;
   const u=URL.createObjectURL(new Blob([await f.async('arraybuffer')],{type}));urls.push(u);return u;
 }
-async function clean(node,base,out){
+async function clean(node,base,out,pics=true){
   for(const c of node.childNodes){
     if(c.nodeType===3){out.append(c.nodeValue);continue}
     if(c.nodeType!==1)continue;
     const t=c.localName.toLowerCase();
     if(DROP.has(t))continue;
     if(t==='img'||t==='image'){
+      if(!pics)continue;
       const src=c.getAttribute('src')||c.getAttribute('xlink:href')||c.getAttribute('href');
       const u=src&&await imageUrl(resolve(base,src)[0]);
       if(u)out.append(el('img',{src:u,alt:c.getAttribute('alt')||''}));
       continue;
     }
-    if(!OK.has(t)){await clean(c,base,out);continue}
+    if(!OK.has(t)){await clean(c,base,out,pics);continue}
     const e=document.createElement(t);
     if(c.id)e.dataset.anchor=c.id;
     for(const a of ['colspan','rowspan','start'])if(c.hasAttribute(a))e.setAttribute(a,c.getAttribute(a));
     const href=t==='a'&&c.getAttribute('href');
     if(href&&!/^[a-z][a-z0-9+.-]*:/i.test(href)){const [p,f]=resolve(base,href);e.href='#';e.dataset.path=p;e.dataset.frag=f}
-    await clean(c,base,e);out.append(e);
+    await clean(c,base,e,pics);out.append(e);
   }
 }
 
@@ -273,6 +296,7 @@ async function show(i,{frac=0,frag='',last=false}={}){
     content.replaceChildren(frg);
     await Promise.all([...content.querySelectorAll('img')].map(m=>m.decode().catch(()=>{})));
     layout(last?.999999:frac);
+    await loadLines();
     const a=frag&&[...content.querySelectorAll('[data-anchor]')].find(e=>e.dataset.anchor===frag);
     if(a)go(Math.max(0,Math.min(pages-1,Math.floor((a.getBoundingClientRect().left-content.getBoundingClientRect().left+1)/step()))));
   }catch(e){console.error(e);stopListening();note('This section could not be opened. Try the next one from Contents.')}
@@ -291,6 +315,7 @@ async function openBook(id){
     record=await req(store('books').get(id));
     book=await parseEpub(await req(store('files').get(id)));
   }catch(e){console.error(e);note('This book could not be opened. Remove it and add the file again.');return}
+  await findAudio();
   $('#library').hidden=true;$('#reader').hidden=false;$('#reader').classList.remove('quiet');
   await show(record.chap||0,{frac:record.frac||0});
 }
@@ -303,6 +328,17 @@ const FEMALE='Samantha Karen Moira Tessa Serena Kate Ava Allison Susan Zira Haze
 const MALE='Daniel Rishi Alex Aaron Arthur Oliver Tom Nathan Evan David Mark George Guy Ryan'.split(' ');
 const ROBOTIC=/^(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley|Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Wobble|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Zarvox|Junior|Ralph|Fred|Kathy)\b/;
 let voices=[],lines=null,line=0,listening=false,playing=false,turnId=0,speech=null,lock=null;
+/* Kokoro voices: made ahead of time, one MP3 per section, kept on this device */
+const KOKORO={af_heart:'Heart, female',am_michael:'Michael, male'};
+let ready={},clip=null,held=true,making=null;
+const audioKey=(book,voice,i)=>`${book}|${voice}|${String(i).padStart(5,'0')}`;
+const audioRange=(book,voice,part='')=>IDBKeyRange.bound(`${part}${book}|${voice}|`,`${part}${book}|${voice}|\uffff`);
+async function findAudio(){
+  ready={};
+  for(const v in KOKORO)ready[v]=new Set((await req(store('audio').getAllKeys(audioRange(record.id,v)))).map(k=>+k.slice(k.lastIndexOf('|')+1)));
+  voiceMenu();
+}
+async function dropAudio(id,v){for(const part of ['','part|'])await req(store('audio','readwrite').delete(audioRange(id,v,part)))}
 const plainName=v=>v.name.replace(/^Microsoft /,'').replace(/ (-|\().*$/,'');
 const gender=v=>FEMALE.includes(plainName(v))?'female':MALE.includes(plainName(v))?'male':'';
 /* localService only: other voices would send the book's text to a server */
@@ -314,8 +350,14 @@ function loadVoices(){
   const rest=all.filter(v=>!pick.some(p=>plainName(p)===plainName(v)));
   pick.push(...rest.filter(v=>!ROBOTIC.test(v.name)));
   voices=(pick.length?pick:rest).slice(0,3);
-  $('#voice').replaceChildren(...voices.map(v=>el('option',{value:v.voiceURI,textContent:plainName(v)+(gender(v)?`, ${gender(v)}`:'')})));
-  $('#voice').value=currentVoice()?.voiceURI??'';
+  voiceMenu();
+}
+function voiceMenu(){
+  $('#voice').replaceChildren(
+    ...Object.keys(KOKORO).filter(v=>ready[v]?.size).map(v=>el('option',{value:v,textContent:KOKORO[v]})),
+    ...voices.map(v=>el('option',{value:v.voiceURI,textContent:plainName(v)+(gender(v)?`, ${gender(v)}`:'')})),
+    el('option',{value:'more',textContent:'Better voices…'}));
+  $('#voice').value=ready[prefs.voice]?.size?prefs.voice:currentVoice()?.voiceURI??'';
 }
 const currentVoice=()=>voices.find(v=>v.voiceURI===prefs.voice)||voices[0];
 
@@ -327,26 +369,39 @@ function split(t){
   for(const s of raw)if(out.length&&ABBR.test(out.at(-1))&&!out.at(-1).endsWith('\n'))out[out.length-1]+=s;else out.push(s);
   return out;
 }
-/* each line is {text,parts,a,b}: a slice of one block's text, and the text nodes it came from */
-function readLines(){
+/* the text of each paragraph-like block, with the text nodes it came from */
+function readBlocks(root=content){
   const blocks=[];let cur=null,owner=null,n;
   const skip=e=>e.matches('rt,rp')||(e.localName==='sup'&&(e.closest('a')||e.querySelector('a')));/* note markers */
-  const walk=document.createTreeWalker(content,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,x=>x.nodeType===1&&skip(x)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT);
+  const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,x=>x.nodeType===1&&skip(x)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT);
   while(n=walk.nextNode()){
     if(n.nodeType===1){if(n.localName==='br'&&cur)cur.text+='\n';continue}
     const b=n.parentElement.closest(BLOCK);
     if(b!==owner){blocks.push(cur={text:'',parts:[]});owner=b}
     cur.parts.push([cur.text.length,n]);cur.text+=n.data.replace(/\s/g,' ');
   }
+  return blocks;
+}
+/* each line is one sentence: {text,parts,k,a,b}, characters a to b of block k */
+function readLines(blocks=readBlocks()){
   const out=[];
-  for(const {text,parts} of blocks){
+  blocks.forEach(({text,parts},k)=>{
     let at=0;
     for(const s of split(text)){
-      if(/[\p{L}\p{N}]/u.test(s))out.push({text,parts,a:at+s.length-s.trimStart().length,b:at+s.trimEnd().length});
+      if(/[\p{L}\p{N}]/u.test(s))out.push({text,parts,k,a:at+s.length-s.trimStart().length,b:at+s.trimEnd().length});
       at+=s.length;
     }
-  }
+  });
   return out;
+}
+/* recognises a section's text, so audio is never played against different words */
+function fingerprint(blocks){let h=2166136261,n=0;for(const {text} of blocks){for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),16777619);h=Math.imul(h^10,16777619);n+=text.length}return(h>>>0).toString(36)+'-'+n}
+async function loadLines(){
+  const blocks=readBlocks(),v=KOKORO[prefs.voice]&&prefs.voice;clip=null;
+  const got=v&&ready[v]?.has(chap)?await req(store('audio').get(audioKey(record.id,v,chap))):null;
+  if(got&&got.print===fingerprint(blocks)&&got.segs.every(([k,a,b])=>blocks[k]&&a<b&&b<=blocks[k].text.length)){
+    clip=got;lines=got.segs.map(([k,a,b])=>({...blocks[k],k,a,b}));/* the maker's own sentence breaks: browsers can differ */
+  }else lines=readLines(blocks);
 }
 function span(l,a,b){
   const spot=k=>{const [s,n]=l.parts.findLast?.(p=>p[0]<=k)??[...l.parts].reverse().find(p=>p[0]<=k);return[n,Math.min(k-s,n.length)]};
@@ -381,9 +436,41 @@ function setPlaying(p){
   $('#play').setAttribute('aria-label',p?'Pause':'Play');
 }
 /* a new turnId makes any late event from an earlier sentence harmless */
-function hush(){turnId++;if(synth&&(synth.speaking||synth.pending))synth.cancel()}
+function hush(){turnId++;held=true;player.pause();if(synth&&(synth.speaking||synth.pending))synth.cancel()}
+const player=new Audio();let loaded=null;
+function playClip(){
+  const id=turnId,at=clip.times[line];
+  if(loaded!==clip){URL.revokeObjectURL(player.src);player.src=URL.createObjectURL(clip.blob);loaded=clip;player.defaultPlaybackRate=prefs.rate}
+  if(player.readyState)player.currentTime=at;
+  else player.addEventListener('loadedmetadata',()=>{if(id===turnId)player.currentTime=at},{once:true});
+  player.playbackRate=prefs.rate;held=false;
+  player.play().catch(e=>{if(id===turnId){console.warn(e);setPlaying(false);note('Tap play to carry on.')}});
+  if('mediaSession' in navigator&&window.MediaMetadata){
+    navigator.mediaSession.metadata=new MediaMetadata({title:chapterName(),artist:record.author||'',album:record.title});
+    const on=(a,f)=>{try{navigator.mediaSession.setActionHandler(a,f)}catch{}};
+    on('play',()=>{if(listening&&!playing)$('#play').click()});on('pause',()=>{if(playing)$('#play').click()});
+    on('previoustrack',()=>{if(listening)move(line-1)});on('nexttrack',()=>{if(listening)move(line+1)});
+  }
+}
+/* follow the recording: move the highlight and turn the page as the voice gets there */
+function track(){
+  if(held||!playing||!clip||player.seeking||!player.readyState)return;
+  const t=player.currentTime;let k=line;
+  if(t+.06<clip.times[k]&&t<.5&&k)return;/* still jumping to the sentence */
+  while(k+1<clip.times.length&&clip.times[k+1]<=t+.06)k++;
+  if(k!==line){line=k;reveal()}
+  const l=lines[line],end=clip.times[line+1]??clip.secs,part=Math.max(0,Math.min(.99,(t-clip.times[line])/(end-clip.times[line])));
+  const p=pageAt(l,l.a+Math.floor(part*(l.b-l.a)));if(p>page)go(p);
+}
+setInterval(track,80);player.ontimeupdate=track;
+player.onended=()=>{if(!held&&listening&&playing)move(lines.length)};
+player.onpause=()=>{if(!held&&playing&&player.paused&&!player.ended)setPlaying(false)};/* a call, or the lock screen */
+
 function say(){
   hush();reveal();
+  if(clip)return playClip();
+  if(!currentVoice()){setPlaying(false);note('There is no audio for this section yet, and this device offers no English voice.');return}
+  if(KOKORO[prefs.voice]&&ready[prefs.voice]?.size)note(`This section has no ${KOKORO[prefs.voice].split(',')[0]} audio yet, so the device's voice is reading.`);
   const l=lines[line],id=turnId,u=speech=new SpeechSynthesisUtterance(l.text.slice(l.a,l.b)),v=currentVoice();
   u.voice=v;u.lang=v.lang.replace('_','-');u.rate=prefs.rate;
   u.onend=()=>{if(id===turnId)move(line+1)};
@@ -392,27 +479,25 @@ function say(){
   synth.speak(u);
 }
 async function move(to){
-  if(busy)return;
-  lines??=readLines();
+  if(busy||!lines)return;
   while(to>=lines.length){
     if(chap+1>=book.spine.length){stopListening();note('That is the end of the book.');return}
     await show(chap+1);
     if(!listening)return;
-    lines=readLines();to=0;
+    to=0;
   }
   line=Math.max(0,to);
   if(playing)say();else{hush();reveal()}
 }
 /* after the reader turns a page or jumps, carry on from there */
-function follow(){if(listening&&!busy){lines??=readLines();move(lineOnPage())}}
+function follow(){if(listening&&!busy&&lines)move(lineOnPage())}
 function startListening(){
-  if(busy)return;
-  loadVoices();
-  if(!voices.length){note('This device offers no English voice to this app.');return}
+  if(busy||!lines)return;
+  if(synth)loadVoices();else voiceMenu();
+  if(!voices.length&&!clip){$('#voicebox').showModal();voicePanel();return}
   listening=true;$('#bottom').hidden=true;$('#player').hidden=false;setPlaying(true);
-  lines??=readLines();
   /* iPhone allows speech only if it starts inside a tap; a picture-only section would miss that */
-  if(!lines.length)synth.speak(new SpeechSynthesisUtterance(' '));
+  if(!lines.length)synth?.speak(new SpeechSynthesisUtterance(' '));
   move(lineOnPage());
 }
 function stopListening(){
@@ -420,6 +505,128 @@ function stopListening(){
   listening=false;hush();setPlaying(false);
   window.CSS?.highlights?.delete('speaking');
   $('#player').hidden=true;$('#bottom').hidden=false;
+}
+
+/* make audio: runs in a worker, section by section, and carries on where it stopped */
+const ago=s=>s<90?'about a minute':s<5400?`about ${Math.round(s/60)} minutes`:`about ${Math.round(s/360)/10} hours`;
+const makeVoice=()=>$('#makevoice').value;
+function voicePanel(text){
+  if(!record)return;
+  const v=makeVoice(),n=ready[v]?.size||0,all=book.spine.length;
+  $('#make').textContent=making?(making.stop?'Pausing…':'Pause'):'Make audio';
+  $('#make').disabled=!!making?.stop;
+  for(const s of ['#makevoice','#makewhat','#addfile'])$(s).disabled=!!making;
+  $('#savefile').disabled=!n||!!making;$('#dropaudio').disabled=!n||!!making;
+  $('#makebar').hidden=!making;
+  if(text!=null)$('#makenote').textContent=text;
+  else if(!making)$('#makenote').textContent=n?`${KOKORO[v].split(',')[0]}: ${n} of ${all} sections ready.`:`No ${KOKORO[v].split(',')[0]} audio for this book yet. The first time also downloads about 90 MB.`;
+}
+const ask=(w,m,onDownload)=>new Promise((ok,no)=>{
+  w.onmessage=({data:d})=>{if(d.download!=null)onDownload?.(d.download);else if(d.error)no(Error(d.error));else ok(d)};
+  w.onerror=e=>no(Error(e.message||'The voice engine could not start.'));
+  w.postMessage(m);
+});
+async function voiceEngine(){
+  const start=async threads=>{
+    const w=new Worker('voice/worker.mjs',{type:'module'});
+    try{await ask(w,{threads},d=>{$('#makebar').value=d;voicePanel(`Downloading the voices, ${Math.round(d*100)}%. This happens once.`)});return w}catch(e){w.terminate();throw e}
+  };
+  const n=window.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||1):1;
+  try{return await start(n)}catch(e){if(n===1)throw e;console.warn(e);return start(1)}
+}
+async function sectionBlocks(b,i){
+  const path=b.spine[i],f=b.zip.file(path),root=el('article');
+  if(f)await clean(xml(await f.async('string'),'text/html').body,path,root,false);
+  return readBlocks(root);
+}
+const cost=l=>l.b-l.a+25;/* short sentences take longer per letter */
+async function makeAudio(){
+  const b=book,id=record.id,voice=makeVoice(),what=$('#makewhat').value,job=making={stop:false};
+  let w,lock,ended='';
+  const awake=async()=>{try{if(making===job)lock=await navigator.wakeLock?.request('screen')}catch{}};
+  const back=()=>{if(document.visibilityState==='visible')awake()};
+  document.addEventListener('visibilitychange',back);
+  $('#makebar').value=0;voicePanel('Getting the voices ready…');awake();
+  try{
+    const todo=[];
+    for(let i=what==='all'?0:chap;i<(what==='one'?chap+1:b.spine.length);i++)if(!ready[voice].has(i))todo.push(i);
+    if(!todo.length){ended='Those sections are ready already.';return}
+    let total=0,did=0,fresh=0;const size={};
+    for(const i of todo)total+=size[i]=readLines(await sectionBlocks(b,i)).reduce((s,l)=>s+cost(l),0);
+    w=await voiceEngine();
+    $('#makebar').value=0;
+    const from=performance.now();
+    for(const [n,i] of todo.entries()){
+      const blocks=await sectionBlocks(b,i),list=readLines(blocks),print=fingerprint(blocks),key=audioKey(id,voice,i);
+      let part=await req(store('audio').get('part|'+key));
+      if(part?.print!==print)part={key:'part|'+key,print,segs:[],times:[],secs:0,blob:new Blob([],{type:'audio/mpeg'})};
+      else list.slice(0,part.segs.length).forEach(l=>did+=cost(l));
+      let fresh_=[];
+      const keep=async()=>{part.blob=new Blob([part.blob,...fresh_],{type:'audio/mpeg'});fresh_=[];await req(store('audio','readwrite').put(part))};
+      for(let j=part.segs.length;j<list.length;j++){
+        if(job.stop){await keep();ended='Paused. Tap Make audio to carry on.';return}
+        const l=list[j],r=await ask(w,{text:l.text.slice(l.a,l.b),voice,gap:list[j+1]?.k===l.k?.08:.4});
+        part.segs.push([l.k,l.a,l.b]);part.times.push(part.secs);part.secs+=r.secs;fresh_.push(r.data);
+        did+=cost(l);fresh+=cost(l);
+        if(j%15===14)await keep();
+        const left=(performance.now()-from)/1000/fresh*(total-did);
+        $('#makebar').value=did/total;
+        voicePanel(`Section ${n+1} of ${todo.length}. ${left<15?'Nearly done':ago(left).replace('a','A')+' left'}. Keep Reader open and the screen on.`);
+      }
+      await keep();
+      await req(store('audio','readwrite').put({...part,key}));await req(store('audio','readwrite').delete('part|'+key));
+      if(record?.id!==id){ended=null;return}
+      ready[voice].add(i);
+      if(!KOKORO[prefs.voice]){prefs.voice=voice;applyPrefs()}
+      voiceMenu();
+      if(i===chap&&!playing&&!busy)await swapLines();
+    }
+    ended='Done. Close this and tap Listen, or save the file for your phone.';
+  }catch(e){
+    console.error(e);ended=e.name==='QuotaExceededError'?'This device is out of space for more audio.':'Making audio stopped: '+e.message;
+  }finally{
+    w?.terminate();lock?.release().catch(()=>{});document.removeEventListener('visibilitychange',back);
+    making=null;if(book&&ended)voicePanel(ended);
+  }
+}
+/* change between voices without losing the place */
+async function swapLines(){
+  const l=lines?.[line];await loadLines();
+  if(l){const n=lines.findIndex(x=>x.k>l.k||(x.k===l.k&&x.b>l.a));line=n<0?0:n}
+}
+
+/* audio file: "RDRAUD01", the length of the index, the index as JSON, then each section's MP3 */
+const MAGIC='RDRAUD01';
+async function saveFile(){
+  const v=makeVoice(),got=(await req(store('audio').getAll(audioRange(record.id,v))));
+  const index=new TextEncoder().encode(JSON.stringify({title:record.title,book:record.id,voice:v,sections:got.map(g=>({i:+g.key.slice(g.key.lastIndexOf('|')+1),print:g.print,segs:g.segs,times:g.times,secs:g.secs,size:g.blob.size}))}));
+  const url=URL.createObjectURL(new Blob([MAGIC,new Uint32Array([index.length]),index,...got.map(g=>g.blob)],{type:'application/octet-stream'}));
+  el('a',{href:url,download:`${record.title.replace(/[^\p{L}\p{N} ]+/gu,'').trim().slice(0,60)||'Book'} - ${KOKORO[v].split(',')[0]}.readeraudio`}).click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+async function addAudio(file){
+  try{
+    const head=await file.slice(0,12).arrayBuffer();
+    if(new TextDecoder().decode(head.slice(0,8))!==MAGIC){voicePanel('That is not a Reader audio file. It should end in .readeraudio.');return}
+    const n=new Uint32Array(head.slice(8))[0],d=JSON.parse(await file.slice(12,12+n).text());
+    const num=x=>Number.isFinite(x)&&x>=0;
+    if(!KOKORO[d.voice]||!Array.isArray(d.sections)||!d.sections.every(s=>Number.isInteger(s.i)&&s.i>=0&&num(s.secs)&&num(s.size)&&Array.isArray(s.segs)&&Array.isArray(s.times)&&s.segs.length===s.times.length&&s.times.every(num)&&s.segs.every(g=>Array.isArray(g)&&g.length===3&&g.every(num))))throw Error('damaged');
+    let at=12+n,added=0;const id=record.id;
+    if(at+d.sections.reduce((s,x)=>s+x.size,0)!==file.size)throw Error('incomplete');
+    for(const s of d.sections){
+      const same=s.i<book.spine.length&&fingerprint(await sectionBlocks(book,s.i))===s.print;
+      if(same){
+        voicePanel(`Adding section ${s.i+1}…`);
+        const blob=new Blob([await file.slice(at,at+s.size).arrayBuffer()],{type:'audio/mpeg'});
+        await req(store('audio','readwrite').put({key:audioKey(id,d.voice,s.i),print:s.print,segs:s.segs,times:s.times,secs:s.secs,blob}));added++;
+      }
+      at+=s.size;
+      if(record?.id!==id||!book)return;
+    }
+    if(!added){voicePanel(`This audio is for "${d.title}", not this book.`);return}
+    prefs.voice=$('#makevoice').value=d.voice;applyPrefs();await findAudio();await swapLines();
+    voicePanel(`Added ${added} section${added>1?'s':''}. Close this and tap Listen.`);
+  }catch(e){console.error(e);voicePanel(e.name==='QuotaExceededError'?'This device is out of space for more audio.':'This audio file is damaged or incomplete. Copy it to this device again.')}
 }
 
 /* library */
@@ -435,7 +642,9 @@ async function shelf(){
     const open=el('button',{className:'open',onclick:()=>openBook(b.id)},art,el('span',{className:'name',textContent:b.title,title:b.title}),el('span',{className:'meta',textContent:b.done?Math.round(b.done*100)+'% read':b.author||'New'}));
     const rm=el('button',{className:'remove glass',textContent:'×',onclick:async()=>{
       if(!confirm(`Remove "${b.title}" from this shelf? Your original file is not touched.`))return;
-      await req(store('books','readwrite').delete(b.id));await req(store('files','readwrite').delete(b.id));shelf();
+      await req(store('books','readwrite').delete(b.id));await req(store('files','readwrite').delete(b.id));
+      for(const v in KOKORO)await dropAudio(b.id,v);
+      shelf();
     }});
     rm.setAttribute('aria-label','Remove '+b.title);
     return el('li',{className:'book'},open,rm);
@@ -459,21 +668,36 @@ async function addFiles(files){
 /* events */
 $('#file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
 $('#add').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#file').click()}};
-$('#back').onclick=()=>{stopListening();$('#reader').hidden=true;$('#library').hidden=false;content.replaceChildren();book=null;shelf()};
+$('#back').onclick=()=>{stopListening();if(making){making.stop=true;note('Making audio is paused. Open the book again to carry on.')}$('#reader').hidden=true;$('#library').hidden=false;content.replaceChildren();book=null;shelf()};
 $('#prev').onclick=()=>turn(-1);$('#next').onclick=()=>turn(1);
-if(synth){
+{
   if(!RATES.includes(prefs.rate))prefs.rate=1;
   $('#rate').append(...RATES.map(x=>el('option',{value:x,textContent:x+'×'})));$('#rate').value=prefs.rate;
-  loadVoices();synth.addEventListener?.('voiceschanged',loadVoices);
+  if(synth){loadVoices();synth.addEventListener?.('voiceschanged',loadVoices)}else voiceMenu();
   $('#listen').onclick=startListening;$('#stop').onclick=stopListening;
   $('#play').onclick=()=>{if(playing){setPlaying(false);hush()}else{setPlaying(true);move(line)}};
   $('#back1').onclick=()=>move(line-1);$('#fwd1').onclick=()=>move(line+1);
-  $('#rate').onchange=e=>{prefs.rate=+e.target.value;applyPrefs();if(playing)move(line)};
-  $('#voice').onchange=e=>{prefs.voice=e.target.value;applyPrefs();if(playing)move(line)};
-  addEventListener('pagehide',()=>synth.cancel());
+  $('#rate').onchange=e=>{prefs.rate=+e.target.value;applyPrefs();player.defaultPlaybackRate=player.playbackRate=prefs.rate;if(playing&&!clip)move(line)};
+  $('#voice').onchange=async e=>{
+    if(e.target.value==='more'){voiceMenu();openVoices();return}
+    prefs.voice=e.target.value;applyPrefs();hush();await swapLines();if(listening)move(line);
+  };
+  addEventListener('pagehide',()=>synth?.cancel());
   /* the phone may cut speech off while locked: pick the sentence up again on return */
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&playing){keepAwake(true);if(!synth.speaking||synth.paused)move(line)}});
-}else $('#listen').hidden=true;
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&playing){keepAwake(true);if(!clip&&(!synth.speaking||synth.paused))move(line)}});
+}
+const openVoices=()=>{if(playing)$('#play').click();$('#lookbox').close();$('#voicebox').showModal();voicePanel(making?$('#makenote').textContent:undefined)};
+$('#makevoice').append(...Object.entries(KOKORO).map(([v,n])=>el('option',{value:v,textContent:n})));
+$('#makevoice').onchange=()=>voicePanel();
+$('#voicesetup').onclick=openVoices;
+$('#make').onclick=()=>{if(making){making.stop=true;voicePanel()}else if(!busy)makeAudio()};
+$('#savefile').onclick=saveFile;$('#addfile').onclick=()=>$('#audiofile').click();
+$('#audiofile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)addAudio(f)};
+$('#dropaudio').onclick=async()=>{
+  const v=makeVoice();if(!confirm(`Delete the ${KOKORO[v].split(',')[0]} audio for this book from this device?`))return;
+  stopListening();await dropAudio(record.id,v);await findAudio();await swapLines();voicePanel();
+};
+addEventListener('beforeunload',e=>{if(making)e.preventDefault()});
 $('#look').onclick=()=>$('#lookbox').showModal();
 $('#contents').onclick=()=>{
   let cur;book.toc.forEach((t,k)=>{if(t.i<=chap)cur=k});
@@ -514,8 +738,14 @@ content.addEventListener('click',e=>{
 stage.addEventListener('scroll',()=>{stage.scrollLeft=0});
 
 paintSwatches();applyPrefs();
-openDb().then(d=>{db=d;shelf()}).catch(()=>note('Storage is blocked. Turn off Private Browsing, then reload.'));
-if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
+openDb().then(d=>{db=d;d.onversionchange=()=>d.close();shelf()}).catch(()=>note('Storage is blocked. Turn off Private Browsing, then reload.'));
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='127.0.0.1')){
+  /* sw.js adds headers that let the voice maker use several cores; they count from the next load */
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    try{if(!window.crossOriginIsolated&&$('#reader').hidden&&!sessionStorage.getItem('isolated')){sessionStorage.setItem('isolated','1');location.reload()}}catch{}
+  });
+  navigator.serviceWorker.register('sw.js');
+}
 </script>
 </body>
 </html>
